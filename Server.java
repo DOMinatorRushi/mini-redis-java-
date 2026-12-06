@@ -10,9 +10,12 @@ public class Server {
                 try (Socket client = server.accept()) {
                     System.out.println("Client connected");
                     RespParser parser = new RespParser(client.getInputStream());
+                    OutputStream out = client.getOutputStream();
                     List<String> cmd;
                     while ((cmd = parser.readCommand()) != null) {
                         System.out.println("Command: " + cmd);
+                        out.write(CommandHandler.handle(cmd));
+                        out.flush();
                     }
                     System.out.println("Client disconnected");
                 } catch (IOException e) {
