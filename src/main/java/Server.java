@@ -10,17 +10,20 @@ public class Server {
     }
 
     public static void main(String[] args) throws IOException {
+        int port = args.length > 0 ? Integer.parseInt(args[0]) : 6379;
+
         Selector selector = Selector.open();
         ServerSocketChannel serverChannel = ServerSocketChannel.open();
-        serverChannel.bind(new InetSocketAddress(6379));
+        serverChannel.bind(new InetSocketAddress(port));
         serverChannel.configureBlocking(false);
         serverChannel.register(selector, SelectionKey.OP_ACCEPT);
-        System.out.println("Listening on port 6379 (NIO)...");
+        System.out.println("Listening on port " + port + " (NIO)...");
 
         ByteBuffer readBuf = ByteBuffer.allocate(4096);
+        long lastSweep = System.currentTimeMillis();
 
         while (true) {
-            selector.select();
+            selector.select(100); // wake up at least every 100 ms
             Iterator<SelectionKey> it = selector.selectedKeys().iterator();
             while (it.hasNext()) {
                 SelectionKey key = it.next();
@@ -35,6 +38,14 @@ public class Server {
                     System.out.println("Client error: " + e.getMessage());
                     close(key);
                 }
+            }
+
+            // Day 10: active expiry, every 100 ms
+            long now = System.currentTimeMillis();
+            if (now - lastSweep >= 100) {
+                int removed = CommandHandler.store.sweep();
+                if (removed > 0) System.out.println("Expired " + removed + " key(s)");
+                lastSweep = now;
             }
         }
     }
@@ -59,7 +70,6 @@ public class Server {
             return;
         }
 
-        // add the new bytes to this client's buffer
         readBuf.flip();
         byte[] chunk = new byte[readBuf.remaining()];
         readBuf.get(chunk);
@@ -68,7 +78,6 @@ public class Server {
         System.arraycopy(chunk, 0, merged, state.buf.length, chunk.length);
         state.buf = merged;
 
-        // handle every complete command in the buffer
         while (true) {
             RespDecoder.Result r = RespDecoder.decode(state.buf, state.buf.length);
             if (r == null) break;
