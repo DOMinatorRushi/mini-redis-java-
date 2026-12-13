@@ -5,3 +5,4 @@ Day 4 (Dec 5): NIO Selector handles many clients with one thread. Next: dispatch
 Day 5 (Dec 6): Dispatcher map, Maven project, 19 unit tests. Next: README and cleanup.
 Days 7-11: Store, SET/GET/DEL/EXISTS, NX/XX, EX/PX, TTL, active expiry sweeper, 42 tests. Next: lists, hashes, sets, INCR.
 Day 12 (Dec 8): INCR/DECR/INCRBY/DECRBY, APPEND, STRLEN, TYPE, store holds any type, WRONGTYPE error. Next: lists.
+Day 13: lists with LPUSH/RPUSH/LRANGE/LPOP/RPOP/LLEN/LINDEX, array replies, empty lists vanish. Next: hashes.
