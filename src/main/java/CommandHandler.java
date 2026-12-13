@@ -12,10 +12,9 @@ public class CommandHandler {
     static {
         COMMANDS.put("PING", CommandHandler::ping);
         COMMANDS.put("ECHO", CommandHandler::echo);
-        // Day 7
+        // Day 7 and 8
         COMMANDS.put("SET", CommandHandler::set);
         COMMANDS.put("GET", CommandHandler::get);
-        // Day 8
         COMMANDS.put("DEL", CommandHandler::del);
         COMMANDS.put("EXISTS", CommandHandler::exists);
         COMMANDS.put("DBSIZE", CommandHandler::dbsize);
@@ -25,6 +24,14 @@ public class CommandHandler {
         COMMANDS.put("TTL", cmd -> ttl(cmd, true, "ttl"));
         COMMANDS.put("PTTL", cmd -> ttl(cmd, false, "pttl"));
         COMMANDS.put("PERSIST", CommandHandler::persist);
+        // Day 12
+        COMMANDS.put("INCR", cmd -> incr(cmd, 1, "incr", false));
+        COMMANDS.put("DECR", cmd -> incr(cmd, -1, "decr", false));
+        COMMANDS.put("INCRBY", cmd -> incr(cmd, 1, "incrby", true));
+        COMMANDS.put("DECRBY", cmd -> incr(cmd, -1, "decrby", true));
+        COMMANDS.put("APPEND", CommandHandler::append);
+        COMMANDS.put("STRLEN", CommandHandler::strlen);
+        COMMANDS.put("TYPE", CommandHandler::type);
     }
 
     public static byte[] handle(List<String> cmd) {
@@ -35,7 +42,11 @@ public class CommandHandler {
         if (handler == null) {
             return RespEncoder.error("ERR unknown command '" + cmd.get(0) + "'");
         }
-        return handler.apply(cmd);
+        try {
+            return handler.apply(cmd);
+        } catch (WrongTypeException e) {
+            return RespEncoder.error(e.getMessage());
+        }
     }
 
     // ---------- Week 1 ----------
@@ -148,6 +159,42 @@ public class CommandHandler {
     private static byte[] persist(List<String> cmd) {
         if (cmd.size() != 2) return wrongArgs("persist");
         return RespEncoder.integer(store.persist(cmd.get(1)) ? 1 : 0);
+    }
+
+    // ---------- Day 12: counters, APPEND, STRLEN, TYPE ----------
+
+    // INCR / DECR take 2 words; INCRBY / DECRBY take 3 (the amount is the last one)
+    private static byte[] incr(List<String> cmd, int sign, String name, boolean hasAmount) {
+        if (cmd.size() != (hasAmount ? 3 : 2)) return wrongArgs(name);
+        long amount = 1;
+        if (hasAmount) {
+            Long n = parseLong(cmd.get(2));
+            if (n == null) return RespEncoder.error(NOT_INT);
+            amount = n;
+        }
+        try {
+            long delta = sign > 0 ? amount : Math.negateExact(amount);
+            return RespEncoder.integer(store.incrBy(cmd.get(1), delta));
+        } catch (NumberFormatException e) {
+            return RespEncoder.error(NOT_INT);
+        } catch (ArithmeticException e) {
+            return RespEncoder.error("ERR increment or decrement would overflow");
+        }
+    }
+
+    private static byte[] append(List<String> cmd) {
+        if (cmd.size() != 3) return wrongArgs("append");
+        return RespEncoder.integer(store.append(cmd.get(1), cmd.get(2)));
+    }
+
+    private static byte[] strlen(List<String> cmd) {
+        if (cmd.size() != 2) return wrongArgs("strlen");
+        return RespEncoder.integer(store.strlen(cmd.get(1)));
+    }
+
+    private static byte[] type(List<String> cmd) {
+        if (cmd.size() != 2) return wrongArgs("type");
+        return RespEncoder.simpleString(store.type(cmd.get(1)));
     }
 
     // ---------- helpers ----------
