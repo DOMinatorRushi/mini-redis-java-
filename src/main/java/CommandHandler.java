@@ -32,6 +32,8 @@ public class CommandHandler {
         COMMANDS.put("APPEND", CommandHandler::append);
         COMMANDS.put("STRLEN", CommandHandler::strlen);
         COMMANDS.put("TYPE", CommandHandler::type);
+        // Day 13
+        ListCommands.register(COMMANDS);
     }
 
     public static byte[] handle(List<String> cmd) {

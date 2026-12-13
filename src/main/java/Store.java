@@ -1,11 +1,14 @@
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedList;
+import java.util.List;
 import java.util.Map;
 import java.util.function.LongSupplier;
 
 public class Store {
     private static class Entry {
-        Object value; // a String today; lists, hashes and sets later
+        Object value; // a String, or a LinkedList<String> for lists
         long expiresAt; // -1 means "never expires"
 
         Entry(Object value, long expiresAt) {
@@ -53,7 +56,7 @@ public class Store {
         map.put(key, new Entry(value, expiresAt));
     }
 
-    // stores any kind of value (used by tests now, by lists and hashes later)
+    // stores any kind of value (used by tests)
     public void setRaw(String key, Object value, long expiresAt) {
         map.put(key, new Entry(value, expiresAt));
     }
@@ -62,6 +65,7 @@ public class Store {
         Entry e = live(key);
         if (e == null) return "none";
         if (e.value instanceof String) return "string";
+        if (e.value instanceof LinkedList) return "list";
         return "unknown";
     }
 
@@ -75,9 +79,6 @@ public class Store {
 
     // ---------- Day 12: counters and string helpers ----------
 
-    // Adds delta to the number stored at key (a missing key counts as 0).
-    // Throws NumberFormatException if the value is not an integer,
-    // ArithmeticException on overflow, WrongTypeException for non-strings.
     public long incrBy(String key, long delta) {
         Entry e = live(key);
         if (e == null) {
@@ -90,7 +91,6 @@ public class Store {
         return result;
     }
 
-    // Appends text and returns the new length in bytes
     public int append(String key, String extra) {
         Entry e = live(key);
         if (e == null) {
@@ -116,6 +116,73 @@ public class Store {
     private static long parseStrict(String s) {
         if (!s.matches("0|-?[1-9][0-9]*")) throw new NumberFormatException();
         return Long.parseLong(s);
+    }
+
+    // ---------- Day 13: lists ----------
+
+    // Finds the list at key. Missing key: returns null, or makes a new list if create is true.
+    // Throws WrongTypeException if the key holds something else.
+    @SuppressWarnings("unchecked")
+    private LinkedList<String> listOf(String key, boolean create) {
+        Entry e = live(key);
+        if (e == null) {
+            if (!create) return null;
+            LinkedList<String> list = new LinkedList<>();
+            map.put(key, new Entry(list, -1));
+            return list;
+        }
+        if (!(e.value instanceof LinkedList)) throw new WrongTypeException();
+        return (LinkedList<String>) e.value;
+    }
+
+    // LPUSH pushes each value onto the left in turn, RPUSH onto the right
+    public int push(String key, List<String> values, boolean left) {
+        LinkedList<String> list = listOf(key, true);
+        for (String v : values) {
+            if (left) list.addFirst(v);
+            else list.addLast(v);
+        }
+        return list.size();
+    }
+
+    // Removes up to count items. Returns null if the key does not exist.
+    // An emptied list is deleted, like in real Redis.
+    public List<String> pop(String key, boolean left, int count) {
+        LinkedList<String> list = listOf(key, false);
+        if (list == null) return null;
+        List<String> out = new ArrayList<>();
+        while (out.size() < count && !list.isEmpty()) {
+            out.add(left ? list.removeFirst() : list.removeLast());
+        }
+        if (list.isEmpty()) map.remove(key);
+        return out;
+    }
+
+    // Items from start to stop, both included. Negative numbers count from the end.
+    public List<String> range(String key, long start, long stop) {
+        LinkedList<String> list = listOf(key, false);
+        if (list == null) return List.of();
+        int len = list.size();
+        if (start < 0) start += len;
+        if (start < 0) start = 0;
+        if (stop < 0) stop += len;
+        if (stop >= len) stop = len - 1;
+        if (start > stop || start >= len) return List.of();
+        return new ArrayList<>(list.subList((int) start, (int) stop + 1));
+    }
+
+    public int llen(String key) {
+        LinkedList<String> list = listOf(key, false);
+        return list == null ? 0 : list.size();
+    }
+
+    // null if the index is out of range
+    public String lindex(String key, long index) {
+        LinkedList<String> list = listOf(key, false);
+        if (list == null) return null;
+        if (index < 0) index += list.size();
+        if (index < 0 || index >= list.size()) return null;
+        return list.get((int) index);
     }
 
     // ---------- expiry ----------
