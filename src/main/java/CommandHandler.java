@@ -34,6 +34,10 @@ public class CommandHandler {
         COMMANDS.put("TYPE", CommandHandler::type);
         // Day 13
         ListCommands.register(COMMANDS);
+        // Days 14 to 18
+        HashCommands.register(COMMANDS);
+        SetCommands.register(COMMANDS);
+        KeyCommands.register(COMMANDS);
     }
 
     public static byte[] handle(List<String> cmd) {

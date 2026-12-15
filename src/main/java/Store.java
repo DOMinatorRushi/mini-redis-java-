@@ -1,6 +1,10 @@
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
@@ -8,10 +12,23 @@ import java.util.function.LongSupplier;
 
 public class Store {
     private static class Entry {
-        Object value; // a String, or a LinkedList<String> for lists
+        Object value; // String, LinkedList (list), LinkedHashMap (hash) or LinkedHashSet (set)
         long expiresAt; // -1 means "never expires"
 
         Entry(Object value, long expiresAt) {
+            this.value = value;
+            this.expiresAt = expiresAt;
+        }
+    }
+
+    // a read-only view of one key, used when saving to disk (Day 18)
+    public static class Item {
+        public final String key;
+        public final Object value;
+        public final long expiresAt;
+
+        Item(String key, Object value, long expiresAt) {
+            this.key = key;
             this.value = value;
             this.expiresAt = expiresAt;
         }
@@ -44,6 +61,8 @@ public class Store {
         return e;
     }
 
+    // ---------- strings ----------
+
     // returns null if missing, throws WrongTypeException if the key is not a string
     public String get(String key) {
         Entry e = live(key);
@@ -56,7 +75,7 @@ public class Store {
         map.put(key, new Entry(value, expiresAt));
     }
 
-    // stores any kind of value (used by tests)
+    // stores any kind of value (used by tests and when loading a snapshot)
     public void setRaw(String key, Object value, long expiresAt) {
         map.put(key, new Entry(value, expiresAt));
     }
@@ -66,6 +85,8 @@ public class Store {
         if (e == null) return "none";
         if (e.value instanceof String) return "string";
         if (e.value instanceof LinkedList) return "list";
+        if (e.value instanceof LinkedHashMap) return "hash";
+        if (e.value instanceof LinkedHashSet) return "set";
         return "unknown";
     }
 
@@ -76,8 +97,6 @@ public class Store {
     public boolean delete(String key) {
         return live(key) != null && map.remove(key) != null;
     }
-
-    // ---------- Day 12: counters and string helpers ----------
 
     public long incrBy(String key, long delta) {
         Entry e = live(key);
@@ -113,15 +132,13 @@ public class Store {
     }
 
     // Redis only accepts plain integers: no "+5", no "007", no "3.5"
-    private static long parseStrict(String s) {
+    public static long parseStrict(String s) {
         if (!s.matches("0|-?[1-9][0-9]*")) throw new NumberFormatException();
         return Long.parseLong(s);
     }
 
-    // ---------- Day 13: lists ----------
+    // ---------- lists ----------
 
-    // Finds the list at key. Missing key: returns null, or makes a new list if create is true.
-    // Throws WrongTypeException if the key holds something else.
     @SuppressWarnings("unchecked")
     private LinkedList<String> listOf(String key, boolean create) {
         Entry e = live(key);
@@ -135,7 +152,6 @@ public class Store {
         return (LinkedList<String>) e.value;
     }
 
-    // LPUSH pushes each value onto the left in turn, RPUSH onto the right
     public int push(String key, List<String> values, boolean left) {
         LinkedList<String> list = listOf(key, true);
         for (String v : values) {
@@ -145,8 +161,6 @@ public class Store {
         return list.size();
     }
 
-    // Removes up to count items. Returns null if the key does not exist.
-    // An emptied list is deleted, like in real Redis.
     public List<String> pop(String key, boolean left, int count) {
         LinkedList<String> list = listOf(key, false);
         if (list == null) return null;
@@ -158,7 +172,6 @@ public class Store {
         return out;
     }
 
-    // Items from start to stop, both included. Negative numbers count from the end.
     public List<String> range(String key, long start, long stop) {
         LinkedList<String> list = listOf(key, false);
         if (list == null) return List.of();
@@ -176,13 +189,90 @@ public class Store {
         return list == null ? 0 : list.size();
     }
 
-    // null if the index is out of range
     public String lindex(String key, long index) {
         LinkedList<String> list = listOf(key, false);
         if (list == null) return null;
         if (index < 0) index += list.size();
         if (index < 0 || index >= list.size()) return null;
         return list.get((int) index);
+    }
+
+    // ---------- Day 14: hashes and Day 15: sets ----------
+
+    // Finds the hash at key. Missing: null, or a new hash if create is true.
+    // Throws WrongTypeException if the key holds something else.
+    @SuppressWarnings("unchecked")
+    public LinkedHashMap<String, String> hashOf(String key, boolean create) {
+        Entry e = live(key);
+        if (e == null) {
+            if (!create) return null;
+            LinkedHashMap<String, String> hash = new LinkedHashMap<>();
+            map.put(key, new Entry(hash, -1));
+            return hash;
+        }
+        if (!(e.value instanceof LinkedHashMap)) throw new WrongTypeException();
+        return (LinkedHashMap<String, String>) e.value;
+    }
+
+    @SuppressWarnings("unchecked")
+    public LinkedHashSet<String> setOf(String key, boolean create) {
+        Entry e = live(key);
+        if (e == null) {
+            if (!create) return null;
+            LinkedHashSet<String> set = new LinkedHashSet<>();
+            map.put(key, new Entry(set, -1));
+            return set;
+        }
+        if (!(e.value instanceof LinkedHashSet)) throw new WrongTypeException();
+        return (LinkedHashSet<String>) e.value;
+    }
+
+    // Redis never keeps an empty hash, list or set: the key disappears
+    public void cleanup(String key) {
+        Entry e = map.get(key);
+        if (e == null) return;
+        Object v = e.value;
+        boolean empty = (v instanceof Map && ((Map<?, ?>) v).isEmpty())
+            || (v instanceof Collection && ((Collection<?>) v).isEmpty());
+        if (empty) map.remove(key);
+    }
+
+    // ---------- Day 16: key tools ----------
+
+    // every live key, sorted so the output is stable
+    public List<String> keys() {
+        sweep();
+        List<String> out = new ArrayList<>(map.keySet());
+        Collections.sort(out);
+        return out;
+    }
+
+    // false if from is missing. The expiry moves with the value, and
+    // whatever lived at "to" (with its expiry) is replaced.
+    public boolean rename(String from, String to) {
+        Entry e = live(from);
+        if (e == null) return false;
+        if (from.equals(to)) return true;
+        map.remove(from);
+        map.put(to, e);
+        return true;
+    }
+
+    public int clear() {
+        int n = map.size();
+        map.clear();
+        return n;
+    }
+
+    // ---------- Day 18: for saving to disk ----------
+
+    public List<Item> items() {
+        sweep();
+        List<Item> out = new ArrayList<>();
+        for (Map.Entry<String, Entry> me : map.entrySet()) {
+            out.add(new Item(me.getKey(), me.getValue().value, me.getValue().expiresAt));
+        }
+        return out;
     }
 
     // ---------- expiry ----------
